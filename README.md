@@ -1,1 +1,1 @@
-# Harvey
+Harvey helps me enjoy song transitions on Spotify. If the song I'm listening to transitions into another song, he queues that song for me.
