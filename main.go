@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -46,23 +47,40 @@ func refreshAccessToken(refreshToken, clientID, clientSecret string, refreshOclo
 	req.SetBasicAuth(clientID, clientSecret)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	// send the http request
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	// read in the response
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", err
-	}
-
-	// handle error codes
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("Token request failed (%d): %s", resp.StatusCode, string(body))
+	// send request, receive and read response, handle error codes
+	var body []byte
+	retry := true
+	for retry {
+		// send http request
+		client := &http.Client{Timeout: 15 * time.Second}
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+	
+		// read in response
+		body, err = io.ReadAll(resp.Body)
+		if err != nil {
+			return "", err
+		}
+	
+		// handle error codes
+		if resp.StatusCode != http.StatusOK {
+			if resp.StatusCode == http.StatusTooManyRequests {
+				// wait then try again
+				sleepyTime, err := strconv.Atoi(resp.Header.Get("Retry-After"))
+				if err != nil {
+					return "", err
+				}
+				fmt.Printf("Too many requests, waiting for %d seconds ... ", sleepyTime)
+				time.Sleep(time.Duration(sleepyTime) * time.Second)
+			} else {
+				return "", fmt.Errorf("Token request failed (%d): %s", resp.StatusCode, string(body))
+			}
+		} else {
+			retry = false
+		}
 	}
 
 	// set the access token from the response
