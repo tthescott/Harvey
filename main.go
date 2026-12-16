@@ -26,6 +26,17 @@ type AccessTokenResponse struct {
 	Ttl		int 	 `json:"expires_in"`
 }
 
+// data needed from the get playback state response
+type PlaybackStateResponse struct {
+	IsPlaying 	 bool 	`json:"is_playing"`
+	Type				 string `json:"currently_playing_type"`
+	Item				 Item   `json:"item"`
+	ShuffleState bool   `json:"shuffle_state"`
+}
+type Item struct {
+	ID string `json:"id"`
+}
+
 // refreshes the access token and calculates and sets refreshOclock
 func refreshAccessToken(refreshToken, clientID, clientSecret string, refreshOclock *int) (string, error){
 	fmt.Print("Refreshing access token ... ")
@@ -98,9 +109,16 @@ func refreshAccessToken(refreshToken, clientID, clientSecret string, refreshOclo
 	return accessToken, nil
 }
 
+// gets the playback state
+func getPlaybackState(accessToken string) (*PlaybackStateResponse, error){
+
+	return &playbackState, nil
+}
+
 func main(){
+
 	// the time (in seconds) the access token needs to be refreshed after
-	var refreshOclock int
+	refreshOclock := int(time.Now().Unix())
 
 	// read in the tokens from tokens.json
 	fmt.Print("Reading tokens from json ... ")
@@ -117,10 +135,24 @@ func main(){
 	}
 	fmt.Println("Done")
 
-	// refresh access token, store in memory
-	accessToken, err := refreshAccessToken(tokens.RefreshToken, tokens.ClientID, tokens.ClientSecret, &refreshOclock)
-	if err != nil {
-		log.Fatal(err)
+	// main logic loop
+	for true {
+
+		// check if access token is expired
+		// always runs on startup
+		var accessToken string
+		if int(time.Now().Unix()) >= refreshOclock {
+			// refresh access token, store in memory
+			accessToken, err = refreshAccessToken(tokens.RefreshToken, tokens.ClientID, tokens.ClientSecret, &refreshOclock)
+			if err != nil {
+				log.Fatal(err)
+			}
+		}
+
+		// get the playback state
+		playbackState, err := getPlaybackState(accessToken)
+		if err != nil {
+				log.Fatal(err)
+		}
 	}
-	fmt.Println(accessToken)
 }
