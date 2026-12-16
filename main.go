@@ -16,7 +16,7 @@ import (
 // tokens read from tokens.json
 type Tokens struct {
 	RefreshToken string `json:"refresh_token"`
-	ClientID		 string `json:"client_ID"`
+	ClientID     string `json:"client_ID"`
 	ClientSecret string `json:"client_secret"`
 }
 
@@ -28,7 +28,6 @@ type AccessTokenResponse struct {
 
 // data needed from the get playback state response
 type PlaybackStateResponse struct {
-	IsPlaying 	 bool 	`json:"is_playing"`
 	Type				 string `json:"currently_playing_type"`
 	Item				 Item   `json:"item"`
 	ShuffleState bool   `json:"shuffle_state"`
@@ -77,20 +76,19 @@ func refreshAccessToken(refreshToken, clientID, clientSecret string, refreshOclo
 		}
 	
 		// handle error codes
-		if resp.StatusCode != http.StatusOK {
-			if resp.StatusCode == http.StatusTooManyRequests {
-				// wait then try again
-				sleepyTime, err := strconv.Atoi(resp.Header.Get("Retry-After"))
-				if err != nil {
-					return "", err
-				}
-				fmt.Printf("Too many requests, waiting for %d seconds ... ", sleepyTime)
-				time.Sleep(time.Duration(sleepyTime) * time.Second)
-			} else {
-				return "", fmt.Errorf("Token request failed (%d): %s", resp.StatusCode, string(body))
-			}
-		} else {
+		switch resp.StatusCode {
+		case http.StatusOK:
 			retry = false
+		case http.StatusTooManyRequests:
+			// wait then try again
+			sleepyTime, err := strconv.Atoi(resp.Header.Get("Retry-After"))
+			if err != nil {
+				return "", err
+			}
+			fmt.Printf("Too many requests, waiting for %d seconds ... ", sleepyTime)
+			time.Sleep(time.Duration(sleepyTime) * time.Second)
+		default:
+			return "", fmt.Errorf("Token request failed (%d): %s", resp.StatusCode, string(body))
 		}
 	}
 
@@ -110,12 +108,74 @@ func refreshAccessToken(refreshToken, clientID, clientSecret string, refreshOclo
 }
 
 // gets the playback state
-func getPlaybackState(accessToken string) (*PlaybackStateResponse, error){
+func getPlaybackState(accessToken string) (*PlaybackStateResponse, bool, error){
+	fmt.Print("Getting playback state ... ")
 
-	return &playbackState, nil
+	// build out http request
+	req, err := http.NewRequest(
+		http.MethodGet,
+		"https://api.spotify.com/v1/me/player",
+		nil,
+	)
+	if err != nil {
+		return nil, false, err
+	}
+	req.Header.Set("Authorization", "Bearer " + accessToken)
+
+	// send request, receive and read response, handle error codes
+	var body []byte
+	retry := true
+	for retry {
+		// send http request
+		client := &http.Client{Timeout: 15 * time.Second}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, false, err
+		}
+		defer resp.Body.Close()
+	
+		// read in response
+		body, err = io.ReadAll(resp.Body)
+		if err != nil {
+			return nil, false, err
+		}
+	
+		// handle error codes
+		switch resp.StatusCode {
+		case http.StatusOK:
+			retry = false
+		case http.StatusTooManyRequests:
+			// wait then try again
+			sleepyTime, err := strconv.Atoi(resp.Header.Get("Retry-After"))
+			if err != nil {
+				return nil, false, err
+			}
+			fmt.Printf("Too many requests, waiting for %d seconds ... ", sleepyTime)
+			time.Sleep(time.Duration(sleepyTime) * time.Second)
+		case http.StatusNoContent:
+			// no active session -> empty response
+			return nil, false, nil
+		// TODO: handle expired access token
+		default:
+			return nil, false, fmt.Errorf("Token request failed (%d): %s", resp.StatusCode, string(body))
+		}
+	}
+
+	// set the playback state from the response
+	var playbackState PlaybackStateResponse
+	err = json.Unmarshal(body, &playbackState)
+	if err != nil {
+		return nil, false, err
+	}
+
+	fmt.Println("Done")
+	return &playbackState, true, nil
 }
 
 func main(){
+
+	// the access token
+	var accessToken string
 
 	// the time (in seconds) the access token needs to be refreshed after
 	refreshOclock := int(time.Now().Unix())
@@ -140,7 +200,6 @@ func main(){
 
 		// check if access token is expired
 		// always runs on startup
-		var accessToken string
 		if int(time.Now().Unix()) >= refreshOclock {
 			// refresh access token, store in memory
 			accessToken, err = refreshAccessToken(tokens.RefreshToken, tokens.ClientID, tokens.ClientSecret, &refreshOclock)
@@ -150,9 +209,18 @@ func main(){
 		}
 
 		// get the playback state
-		playbackState, err := getPlaybackState(accessToken)
+		playbackState, isActive, err := getPlaybackState(accessToken)
 		if err != nil {
-				log.Fatal(err)
+			log.Fatal(err)
+		}
+		fmt.Println(playbackState)
+		fmt.Println(isActive)
+
+		// queue a song?
+		if isActive && playbackState.Type == "track" {
+			time.Sleep(5 * time.Second)
+		} else {
+			time.Sleep(5 * time.Minute)
 		}
 	}
 }
