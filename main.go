@@ -13,6 +13,14 @@ import (
 	"time"
 )
 
+
+// time to wait when Spotify is not actively playing music
+const IDLE_WAIT_TIME = 5 * time.Minute
+
+// time to wait when Spotify is actively playing music
+const ACTIVE_WAIT_TIME = 30 * time.Second
+
+
 // tokens read from tokens.json
 type Tokens struct {
 	RefreshToken string `json:"refresh_token"`
@@ -28,15 +36,18 @@ type AccessTokenResponse struct {
 
 // data needed from the get playback state response
 type PlaybackStateResponse struct {
-	Type				 string `json:"currently_playing_type"`
-	Item				 Item   `json:"item"`
-	ShuffleState bool   `json:"shuffle_state"`
+	Type			string `json:"currently_playing_type"`
+	Item			Item   `json:"item"`
+	ShuffleOn bool   `json:"shuffle_state"`
 }
 type Item struct {
 	ID string `json:"id"`
 }
 
-// refreshes the access token and calculates and sets refreshOclock
+
+// refreshAccessToken refreshes the access token and calculates and sets refreshOclock
+//
+// returns the access token if no errors
 func refreshAccessToken(refreshToken, clientID, clientSecret string, refreshOclock *int) (string, error){
 	fmt.Print("Refreshing access token ... ")
 
@@ -88,6 +99,7 @@ func refreshAccessToken(refreshToken, clientID, clientSecret string, refreshOclo
 			fmt.Printf("Too many requests, waiting for %d seconds ... ", sleepyTime)
 			time.Sleep(time.Duration(sleepyTime) * time.Second)
 		default:
+			// if 401 -> refresh token expired
 			return "", fmt.Errorf("Token request failed (%d): %s", resp.StatusCode, string(body))
 		}
 	}
@@ -107,7 +119,11 @@ func refreshAccessToken(refreshToken, clientID, clientSecret string, refreshOclo
 	return accessToken, nil
 }
 
-// gets the playback state
+// getPlaybackState gets the playback state from Spotify
+// 
+// prints "Active" if a track is being played, else "Idle"
+// 
+// returns the playback state if there is an active session, else nil
 func getPlaybackState(accessToken string) (*PlaybackStateResponse, bool, error){
 	fmt.Print("Getting playback state ... ")
 
@@ -153,9 +169,13 @@ func getPlaybackState(accessToken string) (*PlaybackStateResponse, bool, error){
 			fmt.Printf("Too many requests, waiting for %d seconds ... ", sleepyTime)
 			time.Sleep(time.Duration(sleepyTime) * time.Second)
 		case http.StatusNoContent:
-			// no active session -> empty response
+			// 204 = no active session -> empty PlaybackStateResponse
+			fmt.Println("Idle")
 			return nil, false, nil
-		// TODO: handle expired access token
+		case http.StatusUnauthorized:
+			// 401 = expired access token -> skip to refresh access token in main loop
+			fmt.Println("Access token expired")
+			return nil, false, nil
 		default:
 			return nil, false, fmt.Errorf("Token request failed (%d): %s", resp.StatusCode, string(body))
 		}
@@ -168,14 +188,20 @@ func getPlaybackState(accessToken string) (*PlaybackStateResponse, bool, error){
 		return nil, false, err
 	}
 
-	fmt.Println("Done")
-	return &playbackState, true, nil
+	if playbackState.Type == "track" {
+		fmt.Println("Active")
+		return &playbackState, true, nil
+	} else {
+		fmt.Println("Idle")
+		return &playbackState, false, nil
+	}
 }
+
 
 func main(){
 
-	// the access token
 	var accessToken string
+	var lastPlayed string
 
 	// the time (in seconds) the access token needs to be refreshed after
 	refreshOclock := int(time.Now().Unix())
@@ -201,7 +227,7 @@ func main(){
 		// check if access token is expired
 		// always runs on startup
 		if int(time.Now().Unix()) >= refreshOclock {
-			// refresh access token, store in memory
+			// refresh and set access token
 			accessToken, err = refreshAccessToken(tokens.RefreshToken, tokens.ClientID, tokens.ClientSecret, &refreshOclock)
 			if err != nil {
 				log.Fatal(err)
@@ -217,10 +243,15 @@ func main(){
 		fmt.Println(isActive)
 
 		// queue a song?
-		if isActive && playbackState.Type == "track" {
-			time.Sleep(5 * time.Second)
+		if isActive {
+			if playbackState.Item.ID != lastPlayed && playbackState.ShuffleOn { // && empty queue && id in list
+				// queue(getLinkedID(playbackState.Item.ID))
+			}
+			lastPlayed = playbackState.Item.ID
+			fmt.Println(lastPlayed)
+			time.Sleep(ACTIVE_WAIT_TIME)
 		} else {
-			time.Sleep(5 * time.Minute)
+			time.Sleep(IDLE_WAIT_TIME)
 		}
 	}
 }
