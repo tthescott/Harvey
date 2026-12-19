@@ -14,10 +14,10 @@ import (
 )
 
 
-// time to wait when Spotify is not actively playing music
+// time to wait when Spotify is not actively playing a track
 const IDLE_WAIT_TIME = 5 * time.Minute
 
-// time to wait when Spotify is actively playing music
+// time to wait when Spotify is actively playing a track
 const ACTIVE_WAIT_TIME = 30 * time.Second
 
 
@@ -44,6 +44,17 @@ type Item struct {
 	ID string `json:"id"`
 }
 
+
+// backoff waits the amount of seconds designated by the Retry-After header in a 429 response
+func backoff(resp *http.Response) (error){
+	sleepyTime, err := strconv.Atoi(resp.Header.Get("Retry-After"))
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Too many requests, waiting for %d seconds ... ", sleepyTime)
+	time.Sleep(time.Duration(sleepyTime) * time.Second)
+	return nil
+}
 
 // refreshAccessToken refreshes the access token and calculates and sets refreshOclock
 //
@@ -91,13 +102,10 @@ func refreshAccessToken(refreshToken, clientID, clientSecret string, refreshOclo
 		case http.StatusOK:
 			retry = false
 		case http.StatusTooManyRequests:
-			// wait then try again
-			sleepyTime, err := strconv.Atoi(resp.Header.Get("Retry-After"))
+			err = backoff(resp)
 			if err != nil {
 				return "", err
 			}
-			fmt.Printf("Too many requests, waiting for %d seconds ... ", sleepyTime)
-			time.Sleep(time.Duration(sleepyTime) * time.Second)
 		default:
 			// if 401 -> refresh token expired
 			return "", fmt.Errorf("Token request failed (%d): %s", resp.StatusCode, string(body))
@@ -161,13 +169,10 @@ func getPlaybackState(accessToken string) (*PlaybackStateResponse, bool, error){
 		case http.StatusOK:
 			retry = false
 		case http.StatusTooManyRequests:
-			// wait then try again
-			sleepyTime, err := strconv.Atoi(resp.Header.Get("Retry-After"))
+			err = backoff(resp)
 			if err != nil {
 				return nil, false, err
 			}
-			fmt.Printf("Too many requests, waiting for %d seconds ... ", sleepyTime)
-			time.Sleep(time.Duration(sleepyTime) * time.Second)
 		case http.StatusNoContent:
 			// 204 = no active session -> empty PlaybackStateResponse
 			fmt.Println("Idle")
@@ -239,16 +244,13 @@ func main(){
 		if err != nil {
 			log.Fatal(err)
 		}
-		fmt.Println(playbackState)
-		fmt.Println(isActive)
 
 		// queue a song?
 		if isActive {
 			if playbackState.Item.ID != lastPlayed && playbackState.ShuffleOn { // && empty queue && id in list
-				// queue(getLinkedID(playbackState.Item.ID))
+				// queue(getLinkedID(playbackState.Item.ID), accessToken)
 			}
 			lastPlayed = playbackState.Item.ID
-			fmt.Println(lastPlayed)
 			time.Sleep(ACTIVE_WAIT_TIME)
 		} else {
 			time.Sleep(IDLE_WAIT_TIME)
