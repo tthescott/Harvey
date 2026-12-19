@@ -46,14 +46,13 @@ type Item struct {
 
 
 // backoff waits the amount of seconds designated by the Retry-After header in a 429 response
-func backoff(resp *http.Response) (error){
+func backoff(resp *http.Response){
 	sleepyTime, err := strconv.Atoi(resp.Header.Get("Retry-After"))
 	if err != nil {
-		return err
+		sleepyTime = 300
 	}
 	fmt.Printf("Too many requests, waiting for %d seconds ... ", sleepyTime)
 	time.Sleep(time.Duration(sleepyTime) * time.Second)
-	return nil
 }
 
 // refreshAccessToken refreshes the access token and calculates and sets refreshOclock
@@ -102,13 +101,14 @@ func refreshAccessToken(refreshToken, clientID, clientSecret string, refreshOclo
 		case http.StatusOK:
 			retry = false
 		case http.StatusTooManyRequests:
-			err = backoff(resp)
-			if err != nil {
-				return "", err
-			}
+			backoff(resp)
+		case http.StatusUnauthorized:
+			return "", fmt.Errorf("Refresh token expired")
 		default:
-			// if 401 -> refresh token expired
-			return "", fmt.Errorf("Token request failed (%d): %s", resp.StatusCode, string(body))
+			fmt.Printf("Code (%d): %s\n", resp.StatusCode, string(body))
+			fmt.Print("Waiting for a minute then retrying ... ")
+			time.Sleep(time.Minute)
+			fmt.Println("Done")
 		}
 	}
 
@@ -118,13 +118,12 @@ func refreshAccessToken(refreshToken, clientID, clientSecret string, refreshOclo
 	if err != nil {
 		return "", err
 	}
-	accessToken := accessTokenResponse.Value
 
 	// calculate and set refreshOclock to 10 mins before the expiry time
 	*refreshOclock = int(time.Now().Unix()) + accessTokenResponse.Ttl - 720
 
 	fmt.Println("Done")
-	return accessToken, nil
+	return accessTokenResponse.Value, nil
 }
 
 // getPlaybackState gets the playback state from Spotify
@@ -169,12 +168,9 @@ func getPlaybackState(accessToken string) (*PlaybackStateResponse, bool, error){
 		case http.StatusOK:
 			retry = false
 		case http.StatusTooManyRequests:
-			err = backoff(resp)
-			if err != nil {
-				return nil, false, err
-			}
+			backoff(resp)
 		case http.StatusNoContent:
-			// 204 = no active session -> empty PlaybackStateResponse
+			// 204 = empty PlaybackStateResponse -> no active session
 			fmt.Println("Idle")
 			return nil, false, nil
 		case http.StatusUnauthorized:
@@ -182,7 +178,10 @@ func getPlaybackState(accessToken string) (*PlaybackStateResponse, bool, error){
 			fmt.Println("Access token expired")
 			return nil, false, nil
 		default:
-			return nil, false, fmt.Errorf("Token request failed (%d): %s", resp.StatusCode, string(body))
+			fmt.Printf("Code (%d): %s\n", resp.StatusCode, string(body))
+			fmt.Print("Waiting for a minute then retrying ... ")
+			time.Sleep(time.Minute)
+			fmt.Println("Done")
 		}
 	}
 
@@ -207,21 +206,30 @@ func main(){
 
 	var accessToken string
 	var lastPlayed string
+	var tokens Tokens
+	var links map[string]string
 
 	// the time (in seconds) the access token needs to be refreshed after
 	refreshOclock := int(time.Now().Unix())
 
-	// read in the tokens from tokens.json
-	fmt.Print("Reading tokens from json ... ")
+	// read in the refresh token, clientID, and clientSecret from json
+	fmt.Print("Reading tokens ... ")
 	jsonData, err := os.ReadFile("tokens.json")
 	if err != nil {
 		log.Fatal(err)
 	}
+	if json.Unmarshal(jsonData, &tokens) != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("Done")
 
-	// set the refresh token, clientID, and clientSecret
-	var tokens Tokens
-	err = json.Unmarshal(jsonData, &tokens)
+	// read in track links from json
+	fmt.Print("Reading track links ... ")
+	jsonData, err = os.ReadFile("links.json")
 	if err != nil {
+		log.Fatal(err)
+	}
+	if json.Unmarshal(jsonData, &links) != nil {
 		log.Fatal(err)
 	}
 	fmt.Println("Done")
@@ -247,8 +255,12 @@ func main(){
 
 		// queue a song?
 		if isActive {
-			if playbackState.Item.ID != lastPlayed && playbackState.ShuffleOn { // && empty queue && id in list
-				// queue(getLinkedID(playbackState.Item.ID), accessToken)
+			if linkedID, IDIsKey := links[playbackState.Item.ID]; IDIsKey && 
+				playbackState.Item.ID != lastPlayed && 
+				playbackState.ShuffleOn {
+				// && empty queue
+				fmt.Println(linkedID)
+				// queue(linkedID, accessToken)
 			}
 			lastPlayed = playbackState.Item.ID
 			time.Sleep(ACTIVE_WAIT_TIME)
