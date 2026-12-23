@@ -18,7 +18,7 @@ import (
 const ACTIVE_WAIT_TIME = 30 * time.Second
 
 // time to wait when Spotify is not actively playing a track
-const IDLE_WAIT_TIME = 5 * time.Minute
+const IDLE_WAIT_TIME = 2 * time.Minute
 
 
 // tokens read from tokens.json
@@ -202,7 +202,7 @@ func getPlaybackState(accessToken string) (*PlaybackStateResponse, bool, error){
 }
 
 // queue queues the specified track
-func queue(linkedID, accessToken string){
+func queue(linkedID, accessToken string) (error){
 	fmt.Print("Adding track to queue ... ")
 
 	// build out the http request
@@ -212,7 +212,7 @@ func queue(linkedID, accessToken string){
 		nil,
 	)
 	if err != nil {
-		return
+		return err
 	}
 	req.Header.Set("Authorization", "Bearer " + accessToken)
 
@@ -222,7 +222,7 @@ func queue(linkedID, accessToken string){
 		client := &http.Client{Timeout: 15 * time.Second}
 		resp, err := client.Do(req)
 		if err != nil {
-			return
+			return err
 		}
 		defer resp.Body.Close()
 	
@@ -230,20 +230,27 @@ func queue(linkedID, accessToken string){
 		switch resp.StatusCode {
 		case http.StatusOK, http.StatusNoContent:
 			fmt.Println("Done")
-			return
+			return nil
 		case http.StatusTooManyRequests:
 			backoff(resp)
 		case http.StatusUnauthorized:
 			// 401 = expired access token -> skip to refresh access token in main loop
 			fmt.Println("Access token expired")
-			return
+			return nil
 		default:
 			fmt.Printf("Code %d\n", resp.StatusCode)
 			fmt.Print("Waiting for a minute ... ")
 			time.Sleep(time.Minute)
 			fmt.Println("Done")
 		}
-	}	
+	}
+	return nil
+}
+
+// writeError writes an error to error.log and console
+func writeError(err error){
+	log.Println(err)
+	fmt.Println(err)
 }
 
 
@@ -257,14 +264,24 @@ func main(){
 	// the time (in seconds) the access token needs to be refreshed after
 	refreshOclock := int(time.Now().Unix())
 
+	// set up error logging
+	f, err := os.OpenFile("error.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer f.Close()
+	log.SetOutput(f)
+
 	// read in the refresh token, clientID, and clientSecret from json
 	fmt.Print("Reading tokens ... ")
 	jsonData, err := os.ReadFile("tokens.json")
 	if err != nil {
-		log.Fatal(err)
+		writeError(err)
+		return
 	}
 	if json.Unmarshal(jsonData, &tokens) != nil {
-		log.Fatal(err)
+		writeError(err)
+		return
 	}
 	fmt.Println("Done")
 
@@ -272,10 +289,12 @@ func main(){
 	fmt.Print("Reading track links ... ")
 	jsonData, err = os.ReadFile("links.json")
 	if err != nil {
-		log.Fatal(err)
+		writeError(err)
+		return
 	}
 	if json.Unmarshal(jsonData, &links) != nil {
-		log.Fatal(err)
+		writeError(err)
+		return
 	}
 	fmt.Println("Done")
 
@@ -288,14 +307,14 @@ func main(){
 			// refresh and set access token
 			accessToken, err = refreshAccessToken(tokens.RefreshToken, tokens.ClientID, tokens.ClientSecret, &refreshOclock)
 			if err != nil {
-				log.Fatal(err)
+				writeError(err)
 			}
 		}
 
 		// get the playback state
 		playbackState, isActive, err := getPlaybackState(accessToken)
 		if err != nil {
-			log.Fatal(err)
+			writeError(err)
 		}
 
 		// queue a song?
@@ -303,7 +322,10 @@ func main(){
 			if linkedID, IDIsKey := links[playbackState.Item.ID]; IDIsKey && 
 			playbackState.Item.ID != lastPlayed && 
 			playbackState.ShuffleOn {
-				queue(linkedID, accessToken)
+				err = queue(linkedID, accessToken)
+				if err != nil {
+					writeError(err)
+				}
 				lastPlayed = playbackState.Item.ID
 			}
 			time.Sleep(ACTIVE_WAIT_TIME)
