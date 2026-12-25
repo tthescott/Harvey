@@ -52,6 +52,7 @@ func backoff(resp *http.Response){
 		sleepyTime = 300
 	}
 	fmt.Printf("Too many requests, waiting for %d seconds ... ", sleepyTime)
+	log.Println(fmt.Errorf("Too many requests, waiting for %d seconds", sleepyTime))
 	time.Sleep(time.Duration(sleepyTime) * time.Second)
 }
 
@@ -105,7 +106,8 @@ func refreshAccessToken(refreshToken, clientID, clientSecret string, refreshOclo
 		case http.StatusUnauthorized:
 			return "", fmt.Errorf("Refresh token expired")
 		default:
-			fmt.Printf("Code (%d): %s\n", resp.StatusCode, string(body))
+			fmt.Printf("Code %d: %s\n", resp.StatusCode, string(body))
+			log.Println(fmt.Errorf("Code %d: %s\n", resp.StatusCode, string(body)))
 			fmt.Print("Waiting for a minute ... ")
 			time.Sleep(time.Minute)
 			fmt.Println("Done")
@@ -178,7 +180,8 @@ func getPlaybackState(accessToken string) (*PlaybackStateResponse, bool, error){
 			fmt.Println("Access token expired")
 			return nil, false, nil
 		default:
-			fmt.Printf("Code (%d): %s\n", resp.StatusCode, string(body))
+			fmt.Printf("Code %d: %s\n", resp.StatusCode, string(body))
+			log.Println(fmt.Errorf("Code %d: %s\n", resp.StatusCode, string(body)))
 			fmt.Print("Waiting for a minute ... ")
 			time.Sleep(time.Minute)
 			fmt.Println("Done")
@@ -239,6 +242,7 @@ func queue(linkedID, accessToken string) (error){
 			return nil
 		default:
 			fmt.Printf("Code %d\n", resp.StatusCode)
+			log.Println(fmt.Errorf("Code %d\n", resp.StatusCode))
 			fmt.Print("Waiting for a minute ... ")
 			time.Sleep(time.Minute)
 			fmt.Println("Done")
@@ -272,7 +276,7 @@ func main(){
 	defer f.Close()
 	log.SetOutput(f)
 
-	// read in the refresh token, clientID, and clientSecret from json
+	// read in tokens from json
 	fmt.Print("Reading tokens ... ")
 	jsonData, err := os.ReadFile("tokens.json")
 	if err != nil {
@@ -317,7 +321,7 @@ func main(){
 			writeError(err)
 		}
 
-		// queue a song?
+		// queue a track?
 		if isActive {
 			if linkedID, IDIsKey := links[playbackState.Item.ID]; IDIsKey && 
 			playbackState.Item.ID != lastPlayed && 
